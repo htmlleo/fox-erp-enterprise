@@ -8,7 +8,12 @@ from werkzeug.security import generate_password_hash, check_password_hash
 import requests
 
 app=Flask(__name__)
-app.config["SQLALCHEMY_DATABASE_URI"]=os.getenv("DATABASE_URL","sqlite:///fox_erp_web.db").replace("postgres://","postgresql://",1)
+database_url=os.getenv("DATABASE_URL","sqlite:///fox_erp_web.db")
+if database_url.startswith("postgres://"):
+    database_url=database_url.replace("postgres://","postgresql+psycopg2://",1)
+elif database_url.startswith("postgresql://"):
+    database_url=database_url.replace("postgresql://","postgresql+psycopg2://",1)
+app.config["SQLALCHEMY_DATABASE_URI"]=database_url
 app.config["SQLALCHEMY_TRACK_MODIFICATIONS"]=False
 app.config["JWT_SECRET_KEY"]=os.getenv("JWT_SECRET","change-this-jwt-secret")
 app.config["JWT_ACCESS_TOKEN_EXPIRES"]=timedelta(hours=8)
