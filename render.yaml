@@ -2,6 +2,7 @@ services:
   - type: web
     name: fox-erp-api
     runtime: python
+    plan: free
     buildCommand: pip install -r webapp/requirements.txt
     startCommand: gunicorn webapp.app:app
     envVars:
