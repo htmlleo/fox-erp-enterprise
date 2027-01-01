@@ -41,7 +41,9 @@ class App(tk.Tk):
         ttk.Label(nav,text="FOX ERP",font=("Segoe UI",16,"bold")).pack(pady=10)
         content=ttk.Frame(self,padding=15); content.pack(side="left",fill="both",expand=True)
         for label,fn in [("Dashboard",self.dashboard),("Clientes",lambda:self.entities("CLIENTE")),("Fornecedores",lambda:self.entities("FORNECEDOR")),
-                         ("Produtos",self.products),("Vendas",self.sales),("Compras",self.purchases),("Financeiro",self.finance),("Relatórios",self.reports)]:
+                         ("Funcionários",lambda:self.entities("FUNCIONARIO")),("Transportadoras",lambda:self.entities("TRANSPORTADORA")),
+                         ("Estados/Cidades",self.locations),("Produtos",self.products),("Vendas",self.sales),("Compras",self.purchases),
+                         ("Financeiro",self.finance),("Contas",self.accounts),("Relatórios",self.reports)]:
             ttk.Button(nav,text=label,command=lambda f=fn:self.show(content,f)).pack(fill="x",pady=3)
         ttk.Button(nav,text="Sair",command=self.login).pack(side="bottom",fill="x")
         self.show(content,self.dashboard)
@@ -60,6 +62,14 @@ class App(tk.Tk):
             f=ttk.LabelFrame(grid,text=a,padding=15); f.grid(row=i//3,column=i%3,padx=8,pady=8,sticky="nsew")
             ttk.Label(f,text=str(b),font=("Segoe UI",18,"bold")).pack()
         for i in range(3): grid.columnconfigure(i,weight=1)
+        chart=tk.Canvas(p,height=180,bg="white"); chart.pack(fill="x",pady=10)
+        chart.create_text(20,20,text="Indicadores",anchor="w",font=("Segoe UI",12,"bold"))
+        values=[("Receita",d["receita"],"#2ecc71"),("Despesa",d["despesa"],"#e74c3c"),("Estoque",d["estoque"],"#3498db")]
+        maxv=max([v for _,v,_ in values] or [1])
+        for i,(name,value,color) in enumerate(values):
+            y=55+i*38; chart.create_text(20,y,text=name,anchor="w")
+            chart.create_rectangle(110,y-8,110+420*value/maxv,y+8,fill=color)
+            chart.create_text(540,y,text=f"{value:,.2f}",anchor="w")
 
     def entities(self,p,tipo):
         ttk.Label(p,text=tipo.title()+"s",font=("Segoe UI",20,"bold")).pack(anchor="w")
@@ -79,11 +89,52 @@ class App(tk.Tk):
             def save():
                 try:
                     eid=self.erp.save_entity(tipo,vals["Nome"].get(),vals["Documento"].get(),vals["Telefone"].get(),vals["E-mail"].get(),vals["Endereço"].get())
-                    self.erp.execute("INSERT INTO "+("clientes" if tipo=="CLIENTE" else "fornecedores")+"(entidade_id) VALUES(?)",(eid,))
+                    table={"CLIENTE":"clientes","FORNECEDOR":"fornecedores","FUNCIONARIO":"funcionarios","TRANSPORTADORA":"transportadoras"}.get(tipo)
+                    if table: self.erp.execute(f"INSERT INTO {table}(entidade_id) VALUES(?)",(eid,))
                     d.destroy(); load()
                 except Exception as e: messagebox.showerror("Erro",str(e))
             ttk.Button(d,text="Salvar",command=save).grid(row=5,column=1,pady=10)
-        ttk.Button(p,text="Novo",command=add).pack(anchor="e",pady=5); load()
+        def delete():
+            sel=tv.selection()
+            if not sel: return
+            eid=tv.item(sel[0],"values")[0]
+            if messagebox.askyesno("Excluir","Inativar este registro?"):
+                self.erp.execute("UPDATE entidades SET ativo=0 WHERE id=?",(eid,))
+                load()
+        ttk.Button(p,text="Novo",command=add).pack(side="left",pady=5)
+        ttk.Button(p,text="Inativar",command=delete).pack(side="left",pady=5)
+        load()
+
+    def locations(self,p):
+        ttk.Label(p,text="Estados e Cidades",font=("Segoe UI",20,"bold")).pack(anchor="w")
+        states=ttk.Treeview(p,columns=("id","nome"),show="headings"); states.heading("id",text="ID"); states.heading("nome",text="Estado")
+        cities=ttk.Treeview(p,columns=("id","nome","estado"),show="headings")
+        for c in ("id","nome","estado"): cities.heading(c,text=c.title())
+        states.pack(side="left",fill="both",expand=True); cities.pack(side="left",fill="both",expand=True)
+        def load():
+            for tv in (states,cities):
+                for r in tv.get_children(): tv.delete(r)
+            for r in self.erp.query("SELECT id,nome FROM estados WHERE ativo=1"): states.insert("","end",values=(r["id"],r["nome"]))
+            for r in self.erp.query("SELECT c.id,c.nome,e.nome estado FROM cidades c JOIN estados e ON e.id=c.estado_id WHERE c.ativo=1"):
+                cities.insert("","end",values=(r["id"],r["nome"],r["estado"]))
+        def add_state():
+            d=tk.Toplevel(self); e=ttk.Entry(d); e.pack(padx=10,pady=10)
+            def save():
+                try: self.erp.execute("INSERT INTO estados(nome) VALUES(?)",(e.get().strip(),)); d.destroy(); load()
+                except Exception as ex: messagebox.showerror("Erro",str(ex))
+            ttk.Button(d,text="Salvar",command=save).pack()
+        def add_city():
+            d=tk.Toplevel(self); n=ttk.Entry(d); n.pack(padx=10,pady=5)
+            state=ttk.Combobox(d,values=[r["nome"] for r in self.erp.query("SELECT nome FROM estados WHERE ativo=1")]); state.pack(padx=10,pady=5)
+            def save():
+                try:
+                    sid=self.erp.query("SELECT id FROM estados WHERE nome=?",(state.get(),))[0]["id"]
+                    self.erp.execute("INSERT INTO cidades(nome,estado_id) VALUES(?,?)",(n.get().strip(),sid)); d.destroy(); load()
+                except Exception as ex: messagebox.showerror("Erro",str(ex))
+            ttk.Button(d,text="Salvar",command=save).pack()
+        ttk.Button(p,text="Novo Estado",command=add_state).pack(anchor="w")
+        ttk.Button(p,text="Nova Cidade",command=add_city).pack(anchor="w")
+        load()
 
     def products(self,p):
         ttk.Label(p,text="Produtos",font=("Segoe UI",20,"bold")).pack(anchor="w")
@@ -105,7 +156,13 @@ class App(tk.Tk):
                     d.destroy(); load()
                 except Exception as e: messagebox.showerror("Erro",str(e))
             ttk.Button(d,text="Salvar",command=save).grid(row=5,column=1)
-        ttk.Button(p,text="Novo",command=add).pack(anchor="e",pady=5); load()
+        def delete():
+            sel=tv.selection()
+            if sel and messagebox.askyesno("Excluir","Inativar este produto?"):
+                self.erp.execute("UPDATE produtos SET ativo=0 WHERE id=?",(tv.item(sel[0],"values")[0],)); load()
+        ttk.Button(p,text="Novo",command=add).pack(side="left",pady=5)
+        ttk.Button(p,text="Inativar",command=delete).pack(side="left",pady=5)
+        load()
 
     def sales(self,p):
         ttk.Label(p,text="Nova Venda",font=("Segoe UI",20,"bold")).pack(anchor="w")
@@ -153,6 +210,24 @@ class App(tk.Tk):
         tv.pack(fill="both",expand=True)
         for r in self.erp.query("SELECT tipo,valor,descricao,data FROM movimentacoes_financeiras ORDER BY data DESC"):
             tv.insert("", "end", values=[r[c] for c in cols])
+
+    def accounts(self,p):
+        ttk.Label(p,text="Contas a Pagar / Receber",font=("Segoe UI",20,"bold")).pack(anchor="w")
+        tv=ttk.Treeview(p,columns=("id","tipo","valor","vencimento","pago"),show="headings")
+        for c in ("id","tipo","valor","vencimento","pago"): tv.heading(c,text=c.title())
+        tv.pack(fill="both",expand=True)
+        def load():
+            for r in tv.get_children(): tv.delete(r)
+            for r in self.erp.query("SELECT id,valor,vencimento,pago FROM contas_receber"):
+                tv.insert("","end",values=(r["id"],"RECEBER",r["valor"],r["vencimento"],"SIM" if r["pago"] else "NÃO"))
+            for r in self.erp.query("SELECT id,valor,vencimento,pago FROM contas_pagar"):
+                tv.insert("","end",values=(r["id"],"PAGAR",r["valor"],r["vencimento"],"SIM" if r["pago"] else "NÃO"))
+        def pay():
+            sel=tv.selection()
+            if not sel: return
+            vals=tv.item(sel[0],"values"); table="contas_receber" if vals[1]=="RECEBER" else "contas_pagar"
+            self.erp.execute(f"UPDATE {table} SET pago=1,pago_em=CURRENT_TIMESTAMP WHERE id=?",(vals[0],)); load()
+        ttk.Button(p,text="Marcar como pago",command=pay).pack(anchor="e",pady=5); load()
 
     def reports(self,p):
         ttk.Label(p,text="Relatórios",font=("Segoe UI",20,"bold")).pack(anchor="w")
