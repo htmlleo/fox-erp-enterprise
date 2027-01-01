@@ -47,6 +47,15 @@ class WebRulesTest(unittest.TestCase):
         self.assertEqual(r.status_code,201,r.get_json())
         with app.app_context():
             self.assertEqual(Product.query.get(pid).stock,3)
+        cash=self.client.get("/api/cash",headers=self.auth)
+        self.assertEqual(cash.status_code,200)
+        self.assertEqual(len(cash.get_json()),1)
+
+    def test_report_pdf_and_purchases_history(self):
+        r=self.client.get("/api/reports/pdf?kind=cash&charts=0",headers=self.auth)
+        self.assertEqual(r.status_code,200)
+        self.assertEqual(r.mimetype,"application/pdf")
+        self.assertEqual(self.client.get("/api/purchases",headers=self.auth).status_code,200)
 
     def test_cpf_cnpj_and_blank_validation(self):
         with app.app_context():

@@ -33,6 +33,10 @@ class User(db.Model):
     created_at=db.Column(db.DateTime,default=datetime.utcnow)
     is_principal_owner=db.Column(db.Boolean,default=False,nullable=False)
     token_version=db.Column(db.Integer,default=1,nullable=False)
+class CashFlow(db.Model):
+    id=db.Column(db.Integer,primary_key=True); kind=db.Column(db.String(10),nullable=False)
+    value=db.Column(db.Float,nullable=False); description=db.Column(db.String(255),nullable=False)
+    created_at=db.Column(db.DateTime,default=datetime.utcnow)
 class Customer(db.Model):
     id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(150),nullable=False)
     document=db.Column(db.String(30),unique=True,index=True); phone=db.Column(db.String(30)); address=db.Column(db.String(255)); city_id=db.Column(db.Integer,db.ForeignKey("city.id")); active=db.Column(db.Boolean,default=True)
@@ -337,6 +341,7 @@ def sale():
       for i in items:
         p=locked[int(i["product_id"])];q=int(i["quantity"]);db.session.add(SaleItem(sale_id=s.id,product_id=p.id,quantity=q,unit_price=p.price));p.stock-=q
       db.session.add(Financial(kind="RECEITA",value=total,description=f"Venda #{s.id}"))
+      db.session.add(CashFlow(kind="ENTRADA",value=total,description=f"Venda #{s.id}"))
       db.session.add(Account(kind="RECEBER",value=total,due=datetime.utcnow().date()+timedelta(days=30)))
       db.session.commit();return jsonify(id=s.id,total=total),201
     except Exception as e:db.session.rollback();return jsonify(error=str(e)),400
@@ -360,6 +365,7 @@ def purchase():
         prod=locked[int(i["product_id"])];q=int(i["quantity"]);cost=float(i["unit_cost"])
         db.session.add(PurchaseItem(purchase_id=p.id,product_id=prod.id,quantity=q,unit_cost=cost));prod.stock+=q
       db.session.add(Financial(kind="DESPESA",value=total,description=f"Compra #{p.id}"))
+      db.session.add(CashFlow(kind="SAIDA",value=total,description=f"Compra #{p.id}"))
       db.session.add(Account(kind="PAGAR",value=total,due=datetime.utcnow().date()+timedelta(days=30)))
       db.session.commit();return jsonify(id=p.id,total=total),201
     except Exception as e:db.session.rollback();return jsonify(error=str(e)),400
@@ -367,6 +373,10 @@ def purchase():
 @app.get("/api/finance")
 @jwt_required()
 def finance():return jsonify([{"id":x.id,"kind":x.kind,"value":x.value,"description":x.description,"date":x.created_at.isoformat()} for x in Financial.query.order_by(Financial.created_at.desc()).all()])
+
+@app.get("/api/cash")
+@jwt_required()
+def cash():return jsonify([{"id":x.id,"kind":x.kind,"value":x.value,"description":x.description,"date":x.created_at.isoformat()} for x in CashFlow.query.order_by(CashFlow.created_at.desc()).all()])
 
 @app.get("/api/accounts")
 @jwt_required()
@@ -515,6 +525,12 @@ def sales_history():
     rows=Sale.query.order_by(Sale.created_at.desc()).all()
     return jsonify([{"id":x.id,"customer_id":x.customer_id,"customer":Customer.query.get(x.customer_id).name,"total":x.total,"date":x.created_at.isoformat()} for x in rows])
 
+@app.get("/api/purchases")
+@jwt_required()
+def purchases_history():
+    rows=Purchase.query.order_by(Purchase.created_at.desc()).all()
+    return jsonify([{"id":x.id,"supplier_id":x.supplier_id,"supplier":Supplier.query.get(x.supplier_id).name,"total":x.total,"date":x.created_at.isoformat()} for x in rows])
+
 @app.get("/api/sales/<int:id>/pdf")
 @jwt_required()
 def sale_pdf(id):
@@ -533,12 +549,75 @@ def sale_pdf(id):
 @app.get("/api/reports/pdf")
 @jwt_required()
 def report_pdf():
-    buf=BytesIO();c=canvas.Canvas(buf,pagesize=A4);c.setFont("Helvetica-Bold",18);c.drawString(50,800,"FOX ERP - RELATORIO GERENCIAL")
-    c.setFont("Helvetica",10);y=760
-    for x in Financial.query.order_by(Financial.created_at.desc()).all():
-        c.drawString(50,y,f"{x.created_at.strftime('%d/%m/%Y')} | {x.kind} | R$ {x.value:.2f} | {x.description}")
-        y-=18
-        if y<60:c.showPage();y=800
+    kind=request.args.get("kind","financial");start=request.args.get("start","");end=request.args.get("end","");with_charts=request.args.get("charts","1")=="1"
+    buf=BytesIO();c=canvas.Canvas(buf,pagesize=A4);w,h=A4
+    c.setFillColorRGB(.04,.08,.12);c.rect(0,h-110,w,110,fill=1,stroke=0)
+    c.setFillColorRGB(.05,.65,.92);c.setFont("Helvetica-Bold",24);c.drawString(50,h-55,"FOX ERP")
+    c.setFillColorRGB(1,1,1);c.setFont("Helvetica-Bold",16);c.drawString(50,h-82,"RELATORIO GERENCIAL")
+    c.setFont("Helvetica",9);c.drawRightString(w-50,h-55,f"Gerado em {datetime.utcnow().strftime('%d/%m/%Y %H:%M')}")
+    c.setFillColorRGB(.1,.1,.1);c.setFont("Helvetica-Bold",12);c.drawString(50,h-145,"Resumo do periodo")
+    start_dt=datetime.fromisoformat(start) if start else None
+    end_dt=datetime.fromisoformat(end)+timedelta(days=1) if end else None
+    finance_query=Financial.query
+    if start_dt:finance_query=finance_query.filter(Financial.created_at>=start_dt)
+    if end_dt:finance_query=finance_query.filter(Financial.created_at<end_dt)
+    finance_rows=finance_query.all()
+    revenue=sum(x.value for x in finance_rows if x.kind=="RECEITA")
+    expense=sum(x.value for x in finance_rows if x.kind=="DESPESA")
+    sales_query=Sale.query
+    if start_dt:sales_query=sales_query.filter(Sale.created_at>=start_dt)
+    if end_dt:sales_query=sales_query.filter(Sale.created_at<end_dt)
+    cards=[("Receita",revenue,(.05,.65,.92)),("Despesa",expense,(.94,.27,.27)),("Saldo",revenue-expense,(.13,.77,.37)),("Vendas",sales_query.count(),(.60,.35,.71))]
+    x=50
+    for label,value,color in cards:
+        c.setFillColorRGB(*color);c.roundRect(x,h-225,112,55,6,fill=1,stroke=0);c.setFillColorRGB(1,1,1);c.setFont("Helvetica-Bold",8);c.drawString(x+10,h-185,label.upper());c.setFont("Helvetica-Bold",13);c.drawString(x+10,h-205,f"R$ {value:,.2f}" if label!="Vendas" else str(value));x+=126
+    y=h-270
+    if with_charts:
+        c.setFillColorRGB(.05,.65,.92);c.setFont("Helvetica-Bold",12);c.drawString(50,y,"Distribuição financeira")
+        total=revenue+expense or 1;cx,cy=120,y-90
+        c.setFillColorRGB(.05,.65,.92);c.wedge(cx-55,cy-55,cx+55,cy+55,0,360*revenue/total,fill=1,stroke=0)
+        c.setFillColorRGB(.94,.27,.27);c.wedge(cx-55,cy-55,cx+55,cy+55,360*revenue/total,360,fill=1,stroke=0)
+        c.setFillColorRGB(1,1,1);c.circle(cx,cy,32,fill=1,stroke=0)
+        c.setFillColorRGB(.1,.1,.1);c.setFont("Helvetica-Bold",10);c.drawCentredString(cx,cy-3,"RESULTADO")
+        c.setFont("Helvetica",9);c.drawString(205,y-55,f"Receita: R$ {revenue:,.2f}");c.drawString(205,y-75,f"Despesa: R$ {expense:,.2f}");c.drawString(205,y-95,f"Saldo: R$ {revenue-expense:,.2f}")
+        y-=170
+    c.setFillColorRGB(.1,.1,.1);c.setFont("Helvetica-Bold",12);c.drawString(50,y,"Detalhamento")
+    y-=24;c.setFont("Helvetica",8)
+    rows=[]
+    if kind=="financial":rows=[(x.created_at.strftime("%d/%m/%Y"),x.kind,f"R$ {x.value:.2f}",x.description) for x in finance_query.order_by(Financial.created_at.desc()).all()]
+    elif kind=="customers":rows=[(x.name,x.document or "—",x.phone or "—",x.address or "—") for x in Customer.query.filter_by(active=True).all()]
+    elif kind=="products":rows=[(x.name,x.code or "—",f"R$ {x.price:.2f}",str(x.stock)) for x in Product.query.filter_by(active=True).all()]
+    elif kind=="sales":
+        q=Sale.query
+        if start_dt:q=q.filter(Sale.created_at>=start_dt)
+        if end_dt:q=q.filter(Sale.created_at<end_dt)
+        rows=[(str(x.id),Customer.query.get(x.customer_id).name,f"R$ {x.total:.2f}",x.created_at.strftime("%d/%m/%Y")) for x in q.order_by(Sale.created_at.desc()).all()]
+    elif kind=="purchases":
+        q=Purchase.query
+        if start_dt:q=q.filter(Purchase.created_at>=start_dt)
+        if end_dt:q=q.filter(Purchase.created_at<end_dt)
+        rows=[(str(x.id),Supplier.query.get(x.supplier_id).name,f"R$ {x.total:.2f}",x.created_at.strftime("%d/%m/%Y")) for x in q.order_by(Purchase.created_at.desc()).all()]
+    elif kind=="accounts":
+        q=Account.query
+        if start_dt:q=q.filter(Account.due>=start_dt.date())
+        if end_dt:q=q.filter(Account.due<end_dt.date())
+        rows=[(x.kind,f"R$ {x.value:.2f}",x.due.isoformat(),"Pago" if x.paid else "Pendente") for x in q.order_by(Account.due).all()]
+    elif kind=="cash":
+        q=CashFlow.query
+        if start_dt:q=q.filter(CashFlow.created_at>=start_dt)
+        if end_dt:q=q.filter(CashFlow.created_at<end_dt)
+        rows=[(x.created_at.strftime("%d/%m/%Y"),x.kind,f"R$ {x.value:.2f}",x.description) for x in q.order_by(CashFlow.created_at.desc()).all()]
+    headers={"financial":("Data","Tipo","Valor","Descrição"),"customers":("Cliente","Documento","Telefone","Endereço"),"products":("Produto","Código","Preço","Estoque"),"sales":("Venda","Cliente","Total","Data"),"purchases":("Compra","Fornecedor","Total","Data"),"accounts":("Tipo","Valor","Vencimento","Status"),"cash":("Data","Tipo","Valor","Descrição")}[kind]
+    widths=[90,95,95,260];cx=[50]
+    for wdt in widths[:-1]:cx.append(cx[-1]+wdt)
+    c.setFillColorRGB(.05,.65,.92);c.rect(50,y-18,540,18,fill=1,stroke=0)
+    c.setFillColorRGB(1,1,1);c.setFont("Helvetica-Bold",8)
+    for i,hdr in enumerate(headers):c.drawString(cx[i]+5,y-13,hdr)
+    y-=22;c.setFillColorRGB(.1,.1,.1);c.setFont("Helvetica",8)
+    for row in rows[:40]:
+        if y<60:c.showPage();y=h-60
+        c.drawString(cx[0]+5,y,str(row[0])[:24]);c.drawString(cx[1]+5,y,str(row[1])[:24]);c.drawString(cx[2]+5,y,str(row[2])[:24]);c.drawString(cx[3]+5,y,str(row[3])[:46]);y-=16
+    c.setFillColorRGB(.4,.4,.4);c.setFont("Helvetica",8);c.drawRightString(w-50,35,"FOX ERP - Enterprise | Relatório gerencial")
     c.save();buf.seek(0)
     from flask import send_file
     return send_file(buf,mimetype="application/pdf",as_attachment=True,download_name="relatorio-fox-erp.pdf")
