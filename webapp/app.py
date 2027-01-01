@@ -6,6 +6,9 @@ from flask_sqlalchemy import SQLAlchemy
 from flask_jwt_extended import JWTManager, create_access_token, jwt_required, get_jwt_identity
 from werkzeug.security import generate_password_hash, check_password_hash
 from sqlalchemy import inspect, text
+from io import BytesIO
+from reportlab.lib.pagesizes import A4
+from reportlab.pdfgen import canvas
 
 app=Flask(__name__)
 database_url=os.getenv("DATABASE_URL","sqlite:///fox_erp_web.db")
@@ -36,6 +39,19 @@ class Customer(db.Model):
 class Supplier(db.Model):
     id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(150),nullable=False)
     document=db.Column(db.String(30)); phone=db.Column(db.String(30)); active=db.Column(db.Boolean,default=True)
+class State(db.Model):
+    id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(80),unique=True,nullable=False); active=db.Column(db.Boolean,default=True)
+class City(db.Model):
+    id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(100),nullable=False); state_id=db.Column(db.Integer,db.ForeignKey("state.id"),nullable=False)
+    active=db.Column(db.Boolean,default=True)
+class Category(db.Model):
+    id=db.Column(db.Integer,primary_key=True); description=db.Column(db.String(120),unique=True,nullable=False); active=db.Column(db.Boolean,default=True)
+class Employee(db.Model):
+    id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(150),nullable=False); document=db.Column(db.String(30))
+    phone=db.Column(db.String(30)); position=db.Column(db.String(80)); active=db.Column(db.Boolean,default=True)
+class Transporter(db.Model):
+    id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(150),nullable=False); document=db.Column(db.String(30))
+    phone=db.Column(db.String(30)); active=db.Column(db.Boolean,default=True)
 class Product(db.Model):
     id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(150),nullable=False)
     code=db.Column(db.String(40),unique=True); price=db.Column(db.Float,default=0); cost=db.Column(db.Float,default=0)
@@ -273,6 +289,8 @@ def sale():
     d=request.get_json(silent=True) or {};customer_id=int(d.get("customer_id",0));items=d.get("items") or []
     if not items:return jsonify(error="Venda sem itens"),400
     try:
+      customer=Customer.query.get(customer_id)
+      if not customer or not customer.active:raise ValueError("Cliente válido obrigatório")
       total=0
       for i in items:
         p=Product.query.get(int(i["product_id"]))
@@ -292,6 +310,8 @@ def purchase():
     d=request.get_json(silent=True) or {};supplier_id=int(d.get("supplier_id",0));items=d.get("items") or []
     if not items:return jsonify(error="Compra sem itens"),400
     try:
+      supplier=Supplier.query.get(supplier_id)
+      if not supplier or not supplier.active:raise ValueError("Fornecedor válido obrigatório")
       total=sum(float(i["unit_cost"])*int(i["quantity"]) for i in items)
       p=Purchase(supplier_id=supplier_id,user_id=int(get_jwt_identity()),total=total);db.session.add(p);db.session.flush()
       for i in items:
@@ -322,6 +342,13 @@ def account_pay(id):
 @jwt_required()
 def customers():return jsonify([{"id":x.id,"name":x.name,"document":x.document,"phone":x.phone} for x in Customer.query.filter_by(active=True).all()])
 
+@app.post("/api/customers/<int:id>/delete")
+@jwt_required()
+def customer_delete(id):
+    x=Customer.query.get(id)
+    if not x:return jsonify(error="Cliente não encontrado"),404
+    x.active=False;db.session.commit();return jsonify(ok=True)
+
 @app.post("/api/customers")
 @jwt_required()
 def customer_add():
@@ -333,12 +360,97 @@ def customer_add():
 @jwt_required()
 def suppliers():return jsonify([{"id":x.id,"name":x.name,"document":x.document,"phone":x.phone} for x in Supplier.query.filter_by(active=True).all()])
 
+@app.post("/api/suppliers/<int:id>/delete")
+@jwt_required()
+def supplier_delete(id):
+    x=Supplier.query.get(id)
+    if not x:return jsonify(error="Fornecedor não encontrado"),404
+    x.active=False;db.session.commit();return jsonify(ok=True)
+
 @app.post("/api/suppliers")
 @jwt_required()
 def supplier_add():
     d=request.get_json(silent=True) or {};name=(d.get("name") or "").strip()
     if not name:return jsonify(error="Nome obrigatório"),400
     x=Supplier(name=name,document=d.get("document"),phone=d.get("phone"));db.session.add(x);db.session.commit();return jsonify(id=x.id),201
+
+@app.post("/api/products/<int:id>/delete")
+@jwt_required()
+def product_delete(id):
+    x=Product.query.get(id)
+    if not x:return jsonify(error="Produto não encontrado"),404
+    x.active=False;db.session.commit();return jsonify(ok=True)
+
+@app.get("/api/states")
+@jwt_required()
+def states():return jsonify([{"id":x.id,"name":x.name} for x in State.query.filter_by(active=True).order_by(State.name).all()])
+@app.post("/api/states")
+@jwt_required()
+def state_add():
+    d=request.get_json(silent=True) or {};name=(d.get("name") or "").strip()
+    if not name:return jsonify(error="Nome obrigatório"),400
+    x=State(name=name);db.session.add(x);db.session.commit();return jsonify(id=x.id),201
+
+@app.get("/api/cities")
+@jwt_required()
+def cities():return jsonify([{"id":x.id,"name":x.name,"state_id":x.state_id,"state":State.query.get(x.state_id).name} for x in City.query.filter_by(active=True).order_by(City.name).all()])
+@app.post("/api/cities")
+@jwt_required()
+def city_add():
+    d=request.get_json(silent=True) or {};name=(d.get("name") or "").strip();state_id=int(d.get("state_id",0))
+    if not name or not State.query.get(state_id):return jsonify(error="Cidade ou estado inválido"),400
+    x=City(name=name,state_id=state_id);db.session.add(x);db.session.commit();return jsonify(id=x.id),201
+
+@app.get("/api/categories")
+@jwt_required()
+def categories():return jsonify([{"id":x.id,"description":x.description} for x in Category.query.filter_by(active=True).order_by(Category.description).all()])
+@app.post("/api/categories")
+@jwt_required()
+def category_add():
+    d=request.get_json(silent=True) or {};description=(d.get("description") or "").strip()
+    if not description:return jsonify(error="Descrição obrigatória"),400
+    x=Category(description=description);db.session.add(x);db.session.commit();return jsonify(id=x.id),201
+
+@app.get("/api/employees")
+@jwt_required()
+def employees():return jsonify([{"id":x.id,"name":x.name,"document":x.document,"phone":x.phone,"position":x.position} for x in Employee.query.filter_by(active=True).all()])
+@app.post("/api/employees")
+@jwt_required()
+def employee_add():
+    d=request.get_json(silent=True) or {};name=(d.get("name") or "").strip()
+    if not name:return jsonify(error="Nome obrigatório"),400
+    x=Employee(name=name,document=d.get("document"),phone=d.get("phone"),position=d.get("position"));db.session.add(x);db.session.commit();return jsonify(id=x.id),201
+
+@app.get("/api/transporters")
+@jwt_required()
+def transporters():return jsonify([{"id":x.id,"name":x.name,"document":x.document,"phone":x.phone} for x in Transporter.query.filter_by(active=True).all()])
+@app.post("/api/transporters")
+@jwt_required()
+def transporter_add():
+    d=request.get_json(silent=True) or {};name=(d.get("name") or "").strip()
+    if not name:return jsonify(error="Nome obrigatório"),400
+    x=Transporter(name=name,document=d.get("document"),phone=d.get("phone"));db.session.add(x);db.session.commit();return jsonify(id=x.id),201
+
+@app.get("/api/sales")
+@jwt_required()
+def sales_history():
+    rows=Sale.query.order_by(Sale.created_at.desc()).all()
+    return jsonify([{"id":x.id,"customer_id":x.customer_id,"customer":Customer.query.get(x.customer_id).name,"total":x.total,"date":x.created_at.isoformat()} for x in rows])
+
+@app.get("/api/sales/<int:id>/pdf")
+@jwt_required()
+def sale_pdf(id):
+    x=Sale.query.get(id)
+    if not x:return jsonify(error="Venda não encontrada"),404
+    customer=Customer.query.get(x.customer_id);items=SaleItem.query.filter_by(sale_id=x.id).all()
+    buf=BytesIO();c=canvas.Canvas(buf,pagesize=A4);c.setFont("Helvetica-Bold",18);c.drawString(50,800,"FOX ERP - DOCUMENTO DE VENDA")
+    c.setFont("Helvetica",10);c.drawString(50,775,f"Venda #{x.id} - {x.created_at.strftime('%d/%m/%Y %H:%M')}")
+    c.drawString(50,755,f"Cliente: {customer.name if customer else 'Cliente inválido'}");y=720
+    for i in items:
+        p=Product.query.get(i.product_id);c.drawString(50,y,f"{i.quantity} x {p.name if p else 'Produto'} - R$ {i.unit_price:.2f}");y-=18
+    c.setFont("Helvetica-Bold",12);c.drawString(50,y-20,f"TOTAL: R$ {x.total:.2f}");c.save();buf.seek(0)
+    from flask import send_file
+    return send_file(buf,mimetype="application/pdf",as_attachment=True,download_name=f"venda-{x.id}.pdf")
 
 with app.app_context():
     db.create_all()
