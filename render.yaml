@@ -14,6 +14,8 @@ services:
         generateValue: true
       - key: ADMIN_EMAIL
         value: estevaoalvesleo@gmail.com
+      - key: OWNER_EMAIL
+        value: estevaoalvesleo@gmail.com
       - key: ADMIN_PASSWORD
         sync: false
       - key: SMTP_USER
