@@ -122,10 +122,13 @@ def reject(token):
 @app.get("/api/dashboard")
 @jwt_required()
 def dashboard():
+    finance=[{"kind":x.kind,"value":x.value,"date":x.created_at.isoformat()} for x in Financial.query.order_by(Financial.created_at.asc()).all()]
+    top=db.session.query(Product.name,db.func.sum(SaleItem.quantity),db.func.sum(SaleItem.quantity*SaleItem.unit_price)).join(SaleItem,SaleItem.product_id==Product.id).group_by(Product.id,Product.name).order_by(db.func.sum(SaleItem.quantity).desc()).limit(5).all()
     return jsonify(sales=Sale.query.count(),customers=Customer.query.filter_by(active=True).count(),products=Product.query.filter_by(active=True).count(),
       stock=db.session.query(db.func.coalesce(db.func.sum(Product.stock),0)).filter_by(active=True).scalar(),
       revenue=db.session.query(db.func.coalesce(db.func.sum(Financial.value),0)).filter_by(kind="RECEITA").scalar(),
-      expense=db.session.query(db.func.coalesce(db.func.sum(Financial.value),0)).filter_by(kind="DESPESA").scalar())
+      expense=db.session.query(db.func.coalesce(db.func.sum(Financial.value),0)).filter_by(kind="DESPESA").scalar(),
+      finance=finance,top_products=[{"name":x[0],"quantity":int(x[1] or 0),"revenue":float(x[2] or 0)} for x in top])
 
 @app.get("/api/admin/pending")
 @admin_required

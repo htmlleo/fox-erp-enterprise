@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>FOX ERP - Enterprise | Demo Web</title>
+  <title>FOX ERP - Enterprise | Gestão Empresarial</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -11,7 +11,7 @@
     <section class="login-card">
       <div class="logo">FOX <span>ERP</span></div>
       <h1>Enterprise</h1>
-      <p>Demo web interativa — dados armazenados apenas neste navegador.</p>
+      <p>Gestão empresarial integrada com dados centralizados.</p>
       <label>Email<input id="email" type="email" autocomplete="username"></label>
       <label>Senha<input id="password" type="password" autocomplete="current-password"></label>
       <button id="enter" class="primary">Entrar</button>
@@ -49,6 +49,12 @@
     </section>
   </div>
   <div id="toast"></div>
+  <div id="modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-head"><h2 id="modal-title">Cadastro</h2><button id="modal-close" aria-label="Fechar">×</button></div>
+      <form id="modal-form"></form>
+    </div>
+  </div>
   <script src="app.js"></script>
 </body>
 </html>
