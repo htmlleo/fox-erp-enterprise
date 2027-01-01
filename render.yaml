@@ -16,7 +16,9 @@ services:
         value: estevaoalvesleo@gmail.com
       - key: ADMIN_PASSWORD
         sync: false
-      - key: RESEND_API_KEY
+      - key: SMTP_USER
+        value: estevaoalvesleo@gmail.com
+      - key: SMTP_APP_PASSWORD
         sync: false
       - key: FRONTEND_URL
         value: https://htmlleo.github.io/fox-erp-enterprise/

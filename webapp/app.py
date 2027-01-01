@@ -5,7 +5,8 @@ from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
 from flask_jwt_extended import JWTManager, create_access_token, jwt_required, get_jwt_identity
 from werkzeug.security import generate_password_hash, check_password_hash
-import requests
+import smtplib
+from email.message import EmailMessage
 
 app=Flask(__name__)
 database_url=os.getenv("DATABASE_URL","sqlite:///fox_erp_web.db")
@@ -19,8 +20,8 @@ app.config["JWT_SECRET_KEY"]=os.getenv("JWT_SECRET","change-this-jwt-secret")
 app.config["JWT_ACCESS_TOKEN_EXPIRES"]=timedelta(hours=8)
 db=SQLAlchemy(app); CORS(app,resources={r"/api/*":{"origins":"*"}}); jwt=JWTManager(app)
 ADMIN_EMAIL=os.getenv("ADMIN_EMAIL","estevaoalvesleo@gmail.com")
-RESEND_KEY=os.getenv("RESEND_API_KEY","")
-FROM_EMAIL=os.getenv("FROM_EMAIL","FOX ERP <onboarding@resend.dev>")
+SMTP_USER=os.getenv("SMTP_USER","estevaoalvesleo@gmail.com")
+SMTP_APP_PASSWORD=os.getenv("SMTP_APP_PASSWORD","")
 FRONTEND_URL=os.getenv("FRONTEND_URL","https://htmlleo.github.io/fox-erp-enterprise/")
 
 class User(db.Model):
@@ -67,10 +68,12 @@ class ApprovalToken(db.Model):
     token=db.Column(db.String(64),unique=True,index=True); action=db.Column(db.String(10)); expires=db.Column(db.DateTime)
 
 def send_email(to,subject,html):
-    if not RESEND_KEY:return False
-    r=requests.post("https://api.resend.com/emails",headers={"Authorization":f"Bearer {RESEND_KEY}","Content-Type":"application/json"},
-      json={"from":FROM_EMAIL,"to":[to],"subject":subject,"html":html},timeout=10)
-    r.raise_for_status();return True
+    if not SMTP_APP_PASSWORD:return False
+    msg=EmailMessage();msg["From"]=f"FOX ERP <{SMTP_USER}>";msg["To"]=to;msg["Subject"]=subject
+    msg.set_content("Abra este email em um cliente com suporte a HTML.");msg.add_alternative(html,subtype="html")
+    with smtplib.SMTP_SSL("smtp.gmail.com",465,timeout=15) as smtp:
+        smtp.login(SMTP_USER,SMTP_APP_PASSWORD);smtp.send_message(msg)
+    return True
 
 def alert_admin(subject,html):
     try:send_email(ADMIN_EMAIL,subject,html)
