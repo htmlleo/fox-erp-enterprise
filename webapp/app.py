@@ -1,4 +1,4 @@
-import os, secrets, hashlib
+import os, secrets, hashlib, re
 from datetime import datetime, timedelta
 from flask import Flask, request, jsonify, redirect
 from flask_cors import CORS
@@ -35,10 +35,10 @@ class User(db.Model):
     token_version=db.Column(db.Integer,default=1,nullable=False)
 class Customer(db.Model):
     id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(150),nullable=False)
-    document=db.Column(db.String(30)); phone=db.Column(db.String(30)); city_id=db.Column(db.Integer,db.ForeignKey("city.id")); active=db.Column(db.Boolean,default=True)
+    document=db.Column(db.String(30)); phone=db.Column(db.String(30)); address=db.Column(db.String(255)); city_id=db.Column(db.Integer,db.ForeignKey("city.id")); active=db.Column(db.Boolean,default=True)
 class Supplier(db.Model):
     id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(150),nullable=False)
-    document=db.Column(db.String(30)); phone=db.Column(db.String(30)); city_id=db.Column(db.Integer,db.ForeignKey("city.id")); active=db.Column(db.Boolean,default=True)
+    document=db.Column(db.String(30)); phone=db.Column(db.String(30)); address=db.Column(db.String(255)); city_id=db.Column(db.Integer,db.ForeignKey("city.id")); active=db.Column(db.Boolean,default=True)
 class State(db.Model):
     id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(80),unique=True,nullable=False); active=db.Column(db.Boolean,default=True)
 class City(db.Model):
@@ -51,7 +51,7 @@ class Employee(db.Model):
     phone=db.Column(db.String(30)); position=db.Column(db.String(80)); active=db.Column(db.Boolean,default=True)
 class Transporter(db.Model):
     id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(150),nullable=False); document=db.Column(db.String(30))
-    phone=db.Column(db.String(30)); active=db.Column(db.Boolean,default=True)
+    phone=db.Column(db.String(30)); address=db.Column(db.String(255)); active=db.Column(db.Boolean,default=True)
 class Product(db.Model):
     id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(150),nullable=False)
     code=db.Column(db.String(40),unique=True); price=db.Column(db.Float,default=0); cost=db.Column(db.Float,default=0)
@@ -106,6 +106,39 @@ def audit(actor_id,action,target_user_id=None,request_id=None,details=None):
 
 def notify(user_id,title,message):
     db.session.add(Notification(user_id=user_id,title=title,message=message))
+
+def digits(value):
+    return re.sub(r"\D","",value or "")
+
+def valid_cpf(value):
+    n=digits(value)
+    if len(n)!=11 or len(set(n))==1:return False
+    for pos in (9,10):
+        total=sum(int(n[i])*(pos+1-i) for i in range(pos))
+        check=(total*10)%11
+        if check==10:check=0
+        if check!=int(n[pos]):return False
+    return True
+
+def valid_cnpj(value):
+    n=digits(value)
+    if len(n)!=14 or len(set(n))==1:return False
+    weights=[5,4,3,2,9,8,7,6,5,4,3,2]
+    for pos,weights in ((12,weights),(13,[6]+weights)):
+        total=sum(int(n[i])*weights[i] for i in range(pos))
+        check=11-(total%11)
+        if check>=10:check=0
+        if check!=int(n[pos]):return False
+    return True
+
+def validate_document(value,kind):
+    n=digits(value)
+    if kind=="CPF":return valid_cpf(n)
+    if kind=="CNPJ":return valid_cnpj(n)
+    return valid_cpf(n) or valid_cnpj(n)
+
+def required(*values):
+    return all(str(v or "").strip() for v in values)
 
 def admin_required(fn):
     @jwt_required()
@@ -278,11 +311,13 @@ def products():
 @app.post("/api/products")
 @jwt_required()
 def product_add():
-    d=request.get_json(silent=True) or {};name=(d.get("name") or "").strip()
-    if not name or float(d.get("price",0))<0 or float(d.get("cost",0))<0 or int(d.get("stock",0))<0:return jsonify(error="Dados inválidos"),400
-    category_id=int(d.get("category_id",0)) or None
-    if category_id and not Category.query.get(category_id):return jsonify(error="Categoria inválida"),400
-    p=Product(name=name,code=d.get("code"),price=float(d.get("price",0)),cost=float(d.get("cost",0)),stock=int(d.get("stock",0)),category_id=category_id)
+    d=request.get_json(silent=True) or {};name=(d.get("name") or "").strip();code=(d.get("code") or "").strip()
+    try:
+        price=float(d.get("price",""));cost=float(d.get("cost",""));stock=int(d.get("stock",""));category_id=int(d.get("category_id",0))
+    except (TypeError,ValueError):return jsonify(error="Nome, categoria, preço, custo e estoque são obrigatórios"),400
+    if not required(name,category_id,price,cost,stock) or price<0 or cost<0 or stock<0:return jsonify(error="Dados inválidos"),400
+    if not Category.query.get(category_id):return jsonify(error="Categoria inválida"),400
+    p=Product(name=name,code=code or None,price=price,cost=cost,stock=stock,category_id=category_id)
     db.session.add(p);db.session.commit();return jsonify(id=p.id),201
 
 @app.post("/api/sales")
@@ -354,11 +389,11 @@ def customer_delete(id):
 @app.post("/api/customers")
 @jwt_required()
 def customer_add():
-    d=request.get_json(silent=True) or {};name=(d.get("name") or "").strip()
-    if not name:return jsonify(error="Nome obrigatório"),400
-    city_id=int(d.get("city_id",0)) or None
-    if city_id and not City.query.get(city_id):return jsonify(error="Cidade inválida"),400
-    x=Customer(name=name,document=d.get("document"),phone=d.get("phone"),city_id=city_id);db.session.add(x);db.session.commit();return jsonify(id=x.id),201
+    d=request.get_json(silent=True) or {};name=(d.get("name") or "").strip();document=(d.get("document") or "").strip();phone=(d.get("phone") or "").strip();address=(d.get("address") or "").strip();city_id=int(d.get("city_id",0) or 0)
+    if not required(name,document,phone,address,city_id):return jsonify(error="Nome, documento, telefone, endereço e cidade são obrigatórios"),400
+    if not validate_document(document,"CPF/CNPJ"):return jsonify(error="CPF ou CNPJ inválido"),400
+    if not City.query.get(city_id):return jsonify(error="Cidade inválida"),400
+    x=Customer(name=name,document=digits(document),phone=phone,address=address,city_id=city_id);db.session.add(x);db.session.commit();return jsonify(id=x.id),201
 
 @app.get("/api/suppliers")
 @jwt_required()
@@ -374,11 +409,11 @@ def supplier_delete(id):
 @app.post("/api/suppliers")
 @jwt_required()
 def supplier_add():
-    d=request.get_json(silent=True) or {};name=(d.get("name") or "").strip()
-    if not name:return jsonify(error="Nome obrigatório"),400
-    city_id=int(d.get("city_id",0)) or None
-    if city_id and not City.query.get(city_id):return jsonify(error="Cidade inválida"),400
-    x=Supplier(name=name,document=d.get("document"),phone=d.get("phone"),city_id=city_id);db.session.add(x);db.session.commit();return jsonify(id=x.id),201
+    d=request.get_json(silent=True) or {};name=(d.get("name") or "").strip();document=(d.get("document") or "").strip();phone=(d.get("phone") or "").strip();address=(d.get("address") or "").strip();city_id=int(d.get("city_id",0) or 0)
+    if not required(name,document,phone,address,city_id):return jsonify(error="Nome, CNPJ, telefone, endereço e cidade são obrigatórios"),400
+    if not validate_document(document,"CNPJ"):return jsonify(error="CNPJ inválido"),400
+    if not City.query.get(city_id):return jsonify(error="Cidade inválida"),400
+    x=Supplier(name=name,document=digits(document),phone=phone,address=address,city_id=city_id);db.session.add(x);db.session.commit();return jsonify(id=x.id),201
 
 @app.post("/api/products/<int:id>/delete")
 @jwt_required()
@@ -435,7 +470,7 @@ def cities():return jsonify([{"id":x.id,"name":x.name,"state_id":x.state_id,"sta
 @jwt_required()
 def city_add():
     d=request.get_json(silent=True) or {};name=(d.get("name") or "").strip();state_id=int(d.get("state_id",0))
-    if not name or not State.query.get(state_id):return jsonify(error="Cidade ou estado inválido"),400
+    if not required(name,state_id) or not State.query.get(state_id):return jsonify(error="Cidade e estado são obrigatórios"),400
     x=City(name=name,state_id=state_id);db.session.add(x);db.session.commit();return jsonify(id=x.id),201
 
 @app.get("/api/categories")
@@ -445,7 +480,7 @@ def categories():return jsonify([{"id":x.id,"description":x.description} for x i
 @jwt_required()
 def category_add():
     d=request.get_json(silent=True) or {};description=(d.get("description") or "").strip()
-    if not description:return jsonify(error="Descrição obrigatória"),400
+    if not required(description):return jsonify(error="Descrição obrigatória"),400
     x=Category(description=description);db.session.add(x);db.session.commit();return jsonify(id=x.id),201
 
 @app.get("/api/employees")
@@ -454,9 +489,10 @@ def employees():return jsonify([{"id":x.id,"name":x.name,"document":x.document,"
 @app.post("/api/employees")
 @jwt_required()
 def employee_add():
-    d=request.get_json(silent=True) or {};name=(d.get("name") or "").strip()
-    if not name:return jsonify(error="Nome obrigatório"),400
-    x=Employee(name=name,document=d.get("document"),phone=d.get("phone"),position=d.get("position"));db.session.add(x);db.session.commit();return jsonify(id=x.id),201
+    d=request.get_json(silent=True) or {};name=(d.get("name") or "").strip();document=(d.get("document") or "").strip();phone=(d.get("phone") or "").strip();position=(d.get("position") or "").strip()
+    if not required(name,document,phone,position):return jsonify(error="Nome, CPF, telefone e cargo são obrigatórios"),400
+    if not validate_document(document,"CPF"):return jsonify(error="CPF inválido"),400
+    x=Employee(name=name,document=digits(document),phone=phone,position=position);db.session.add(x);db.session.commit();return jsonify(id=x.id),201
 
 @app.get("/api/transporters")
 @jwt_required()
@@ -464,9 +500,10 @@ def transporters():return jsonify([{"id":x.id,"name":x.name,"document":x.documen
 @app.post("/api/transporters")
 @jwt_required()
 def transporter_add():
-    d=request.get_json(silent=True) or {};name=(d.get("name") or "").strip()
-    if not name:return jsonify(error="Nome obrigatório"),400
-    x=Transporter(name=name,document=d.get("document"),phone=d.get("phone"));db.session.add(x);db.session.commit();return jsonify(id=x.id),201
+    d=request.get_json(silent=True) or {};name=(d.get("name") or "").strip();document=(d.get("document") or "").strip();phone=(d.get("phone") or "").strip();address=(d.get("address") or "").strip()
+    if not required(name,document,phone,address):return jsonify(error="Nome, CNPJ, telefone e endereço são obrigatórios"),400
+    if not validate_document(document,"CNPJ"):return jsonify(error="CNPJ inválido"),400
+    x=Transporter(name=name,document=digits(document),phone=phone,address=address);db.session.add(x);db.session.commit();return jsonify(id=x.id),201
 
 @app.get("/api/sales")
 @jwt_required()
@@ -516,9 +553,16 @@ with app.app_context():
     customer_cols={c["name"] for c in inspect(db.engine).get_columns("customer")}
     if "city_id" not in customer_cols:
         db.session.execute(text('ALTER TABLE customer ADD COLUMN city_id INTEGER REFERENCES city(id)'))
+    if "address" not in customer_cols:
+        db.session.execute(text('ALTER TABLE customer ADD COLUMN address VARCHAR(255)'))
     supplier_cols={c["name"] for c in inspect(db.engine).get_columns("supplier")}
     if "city_id" not in supplier_cols:
         db.session.execute(text('ALTER TABLE supplier ADD COLUMN city_id INTEGER REFERENCES city(id)'))
+    if "address" not in supplier_cols:
+        db.session.execute(text('ALTER TABLE supplier ADD COLUMN address VARCHAR(255)'))
+    transporter_cols={c["name"] for c in inspect(db.engine).get_columns("transporter")}
+    if "address" not in transporter_cols:
+        db.session.execute(text('ALTER TABLE transporter ADD COLUMN address VARCHAR(255)'))
     db.session.commit()
     if not User.query.filter_by(role="ADMIN").first():
         admin_password=os.getenv("ADMIN_PASSWORD")
