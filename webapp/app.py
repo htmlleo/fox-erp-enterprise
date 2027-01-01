@@ -76,8 +76,7 @@ def send_email(to,subject,html):
     return True
 
 def alert_admin(subject,html):
-    try:send_email(ADMIN_EMAIL,subject,html)
-    except Exception as e:app.logger.error("Email alert failed: %s",e)
+    return
 
 def admin_required(fn):
     @jwt_required()
@@ -94,18 +93,14 @@ def register():
     if User.query.filter_by(email=email).first():return jsonify(error="Email já cadastrado"),409
     u=User(name=name,email=email,password_hash=generate_password_hash(password),approved=False)
     db.session.add(u);db.session.flush()
-    token=secrets.token_urlsafe(32);db.session.add(ApprovalToken(user_id=u.id,token=token,action="APPROVE",expires=datetime.utcnow()+timedelta(days=3)))
     db.session.commit()
-    approve=f"{request.host_url}api/admin/approve/{token}"; reject=f"{request.host_url}api/admin/reject/{token}"
-    alert_admin("Novo cadastro aguardando aprovação",f"<h2>Novo cadastro FOX ERP</h2><p>{name} ({email}) aguarda aprovação.</p><p><a href='{approve}'>APROVAR</a> · <a href='{reject}'>REJEITAR</a></p>")
-    return jsonify(message="Cadastro enviado. Aguarde aprovação por email."),201
+    return jsonify(message="Cadastro enviado. Aguarde aprovação do administrador."),201
 
 @app.post("/api/auth/login")
 def login():
     d=request.get_json(silent=True) or {};email=(d.get("email") or "").strip().lower();password=d.get("password") or ""
     u=User.query.filter_by(email=email).first()
     if not u or not check_password_hash(u.password_hash,password) or not u.active:
-        alert_admin("Alerta: tentativa de login inválida",f"<p>Uma tentativa inválida ocorreu para <b>{email}</b> em {datetime.utcnow().isoformat()}.</p>")
         return jsonify(error="Email ou senha inválidos"),401
     if not u.approved:return jsonify(error="Cadastro aguardando aprovação"),403
     return jsonify(token=create_access_token(identity=str(u.id)),user={"id":u.id,"name":u.name,"email":u.email,"role":u.role})
@@ -115,8 +110,6 @@ def approve(token):
     t=ApprovalToken.query.filter_by(token=token,action="APPROVE").first()
     if not t or t.expires<datetime.utcnow():return "Link inválido ou expirado",400
     u=User.query.get(t.user_id);u.approved=True;db.session.delete(t);db.session.commit()
-    try:send_email(u.email,"Cadastro aprovado — FOX ERP","<h2>Cadastro aprovado</h2><p>Você já pode entrar no FOX ERP.</p>")
-    except Exception as e:app.logger.error("Approval email failed: %s",e)
     return redirect(FRONTEND_URL+"?approved=1")
 
 @app.get("/api/admin/reject/<token>")
@@ -133,6 +126,26 @@ def dashboard():
       stock=db.session.query(db.func.coalesce(db.func.sum(Product.stock),0)).filter_by(active=True).scalar(),
       revenue=db.session.query(db.func.coalesce(db.func.sum(Financial.value),0)).filter_by(kind="RECEITA").scalar(),
       expense=db.session.query(db.func.coalesce(db.func.sum(Financial.value),0)).filter_by(kind="DESPESA").scalar())
+
+@app.get("/api/admin/pending")
+@admin_required
+def admin_pending():
+    rows=User.query.filter_by(approved=False,active=True).order_by(User.created_at.desc()).all()
+    return jsonify([{"id":x.id,"name":x.name,"email":x.email,"created_at":x.created_at.isoformat()} for x in rows])
+
+@app.post("/api/admin/users/<int:id>/approve")
+@admin_required
+def admin_approve(id):
+    u=User.query.get(id)
+    if not u:return jsonify(error="Usuário não encontrado"),404
+    u.approved=True;db.session.commit();return jsonify(ok=True)
+
+@app.post("/api/admin/users/<int:id>/reject")
+@admin_required
+def admin_reject(id):
+    u=User.query.get(id)
+    if not u:return jsonify(error="Usuário não encontrado"),404
+    db.session.delete(u);db.session.commit();return jsonify(ok=True)
 
 @app.get("/api/products")
 @jwt_required()
