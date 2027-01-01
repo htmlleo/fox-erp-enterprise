@@ -35,10 +35,10 @@ class User(db.Model):
     token_version=db.Column(db.Integer,default=1,nullable=False)
 class Customer(db.Model):
     id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(150),nullable=False)
-    document=db.Column(db.String(30)); phone=db.Column(db.String(30)); address=db.Column(db.String(255)); city_id=db.Column(db.Integer,db.ForeignKey("city.id")); active=db.Column(db.Boolean,default=True)
+    document=db.Column(db.String(30),unique=True,index=True); phone=db.Column(db.String(30)); address=db.Column(db.String(255)); city_id=db.Column(db.Integer,db.ForeignKey("city.id")); active=db.Column(db.Boolean,default=True)
 class Supplier(db.Model):
     id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(150),nullable=False)
-    document=db.Column(db.String(30)); phone=db.Column(db.String(30)); address=db.Column(db.String(255)); city_id=db.Column(db.Integer,db.ForeignKey("city.id")); active=db.Column(db.Boolean,default=True)
+    document=db.Column(db.String(30),unique=True,index=True); phone=db.Column(db.String(30)); address=db.Column(db.String(255)); city_id=db.Column(db.Integer,db.ForeignKey("city.id")); active=db.Column(db.Boolean,default=True)
 class State(db.Model):
     id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(80),unique=True,nullable=False); active=db.Column(db.Boolean,default=True)
 class City(db.Model):
@@ -47,10 +47,10 @@ class City(db.Model):
 class Category(db.Model):
     id=db.Column(db.Integer,primary_key=True); description=db.Column(db.String(120),unique=True,nullable=False); active=db.Column(db.Boolean,default=True)
 class Employee(db.Model):
-    id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(150),nullable=False); document=db.Column(db.String(30))
+    id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(150),nullable=False); document=db.Column(db.String(30),unique=True,index=True)
     phone=db.Column(db.String(30)); position=db.Column(db.String(80)); active=db.Column(db.Boolean,default=True)
 class Transporter(db.Model):
-    id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(150),nullable=False); document=db.Column(db.String(30))
+    id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(150),nullable=False); document=db.Column(db.String(30),unique=True,index=True)
     phone=db.Column(db.String(30)); address=db.Column(db.String(255)); active=db.Column(db.Boolean,default=True)
 class Product(db.Model):
     id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(150),nullable=False)
@@ -328,14 +328,14 @@ def sale():
     try:
       customer=Customer.query.get(customer_id)
       if not customer or not customer.active:raise ValueError("Cliente válido obrigatório")
-      total=0
+      total=0;locked={}
       for i in items:
-        p=Product.query.get(int(i["product_id"]))
+        p=db.session.query(Product).filter(Product.id==int(i["product_id"])).with_for_update().one_or_none()
         if not p or not p.active or int(i["quantity"])<1 or p.stock<int(i["quantity"]):raise ValueError("Estoque insuficiente")
-        total+=p.price*int(i["quantity"])
+        total+=p.price*int(i["quantity"]);locked[p.id]=p
       s=Sale(customer_id=customer_id,user_id=int(get_jwt_identity()),total=total);db.session.add(s);db.session.flush()
       for i in items:
-        p=Product.query.get(int(i["product_id"]));q=int(i["quantity"]);db.session.add(SaleItem(sale_id=s.id,product_id=p.id,quantity=q,unit_price=p.price));p.stock-=q
+        p=locked[int(i["product_id"])];q=int(i["quantity"]);db.session.add(SaleItem(sale_id=s.id,product_id=p.id,quantity=q,unit_price=p.price));p.stock-=q
       db.session.add(Financial(kind="RECEITA",value=total,description=f"Venda #{s.id}"))
       db.session.add(Account(kind="RECEBER",value=total,due=datetime.utcnow().date()+timedelta(days=30)))
       db.session.commit();return jsonify(id=s.id,total=total),201
@@ -349,11 +349,15 @@ def purchase():
     try:
       supplier=Supplier.query.get(supplier_id)
       if not supplier or not supplier.active:raise ValueError("Fornecedor válido obrigatório")
-      total=sum(float(i["unit_cost"])*int(i["quantity"]) for i in items)
+      total=sum(float(i["unit_cost"])*int(i["quantity"]) for i in items);locked={}
+      for i in items:
+        prod=db.session.query(Product).filter(Product.id==int(i["product_id"])).with_for_update().one_or_none()
+        q=int(i["quantity"]);cost=float(i["unit_cost"])
+        if not prod or not prod.active or q<1 or cost<0:raise ValueError("Item inválido")
+        locked[prod.id]=prod
       p=Purchase(supplier_id=supplier_id,user_id=int(get_jwt_identity()),total=total);db.session.add(p);db.session.flush()
       for i in items:
-        prod=Product.query.get(int(i["product_id"]));q=int(i["quantity"]);cost=float(i["unit_cost"])
-        if not prod or not prod.active or q<1 or cost<0:raise ValueError("Item inválido")
+        prod=locked[int(i["product_id"])];q=int(i["quantity"]);cost=float(i["unit_cost"])
         db.session.add(PurchaseItem(purchase_id=p.id,product_id=prod.id,quantity=q,unit_cost=cost));prod.stock+=q
       db.session.add(Financial(kind="DESPESA",value=total,description=f"Compra #{p.id}"))
       db.session.add(Account(kind="PAGAR",value=total,due=datetime.utcnow().date()+timedelta(days=30)))
@@ -563,6 +567,10 @@ with app.app_context():
     transporter_cols={c["name"] for c in inspect(db.engine).get_columns("transporter")}
     if "address" not in transporter_cols:
         db.session.execute(text('ALTER TABLE transporter ADD COLUMN address VARCHAR(255)'))
+    db.session.execute(text('CREATE UNIQUE INDEX IF NOT EXISTS uq_customer_document ON customer(document)'))
+    db.session.execute(text('CREATE UNIQUE INDEX IF NOT EXISTS uq_supplier_document ON supplier(document)'))
+    db.session.execute(text('CREATE UNIQUE INDEX IF NOT EXISTS uq_employee_document ON employee(document)'))
+    db.session.execute(text('CREATE UNIQUE INDEX IF NOT EXISTS uq_transporter_document ON transporter(document)'))
     db.session.commit()
     if not User.query.filter_by(role="ADMIN").first():
         admin_password=os.getenv("ADMIN_PASSWORD")
