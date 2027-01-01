@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>FOX ERP - Enterprise | Demo Web</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main id="login" class="login">
+    <section class="login-card">
+      <div class="logo">FOX <span>ERP</span></div>
+      <h1>Enterprise</h1>
+      <p>Demo web interativa — dados armazenados apenas neste navegador.</p>
+      <label>Usuário<input id="user" value="admin" autocomplete="username"></label>
+      <label>Senha<input id="password" type="password" value="admin123" autocomplete="current-password"></label>
+      <button id="enter" class="primary">Entrar na demonstração</button>
+      <small>Usuário: admin · Senha: admin123</small>
+    </section>
+  </main>
+
+  <div id="app" class="app hidden">
+    <aside>
+      <div class="logo">FOX <span>ERP</span></div>
+      <nav>
+        <button data-page="dashboard" class="active">Dashboard</button>
+        <button data-page="customers">Clientes</button>
+        <button data-page="suppliers">Fornecedores</button>
+        <button data-page="products">Produtos</button>
+        <button data-page="sales">Vendas</button>
+        <button data-page="purchases">Compras</button>
+        <button data-page="finance">Financeiro</button>
+        <button data-page="accounts">Contas</button>
+        <button data-page="reports">Relatórios</button>
+      </nav>
+      <button id="logout" class="logout">Sair</button>
+    </aside>
+    <section class="content">
+      <header><div><b id="page-title">Dashboard</b><small>Demo web • dados locais</small></div><span id="today"></span></header>
+      <div id="page" class="page"></div>
+    </section>
+  </div>
+  <div id="toast"></div>
+  <script src="app.js"></script>
+</body>
+</html>
+

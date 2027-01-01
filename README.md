@@ -28,6 +28,11 @@ Usuário inicial: `admin` / `admin123`.
 py -m unittest discover -s tests -v
 ```
 
+## Demo web no GitHub Pages
+
+A demonstração estática está em `docs/` e pode ser publicada em GitHub Pages usando a pasta `/docs`.
+Ela contém interface interativa, dados locais no navegador e não substitui o desktop/SQLite.
+
 ## Estrutura
 - `fox_erp/database.py`: schema, migrations e acesso SQLite
 - `fox_erp/services.py`: regras de negócio e transações
