@@ -35,10 +35,10 @@ class User(db.Model):
     token_version=db.Column(db.Integer,default=1,nullable=False)
 class Customer(db.Model):
     id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(150),nullable=False)
-    document=db.Column(db.String(30)); phone=db.Column(db.String(30)); active=db.Column(db.Boolean,default=True)
+    document=db.Column(db.String(30)); phone=db.Column(db.String(30)); city_id=db.Column(db.Integer,db.ForeignKey("city.id")); active=db.Column(db.Boolean,default=True)
 class Supplier(db.Model):
     id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(150),nullable=False)
-    document=db.Column(db.String(30)); phone=db.Column(db.String(30)); active=db.Column(db.Boolean,default=True)
+    document=db.Column(db.String(30)); phone=db.Column(db.String(30)); city_id=db.Column(db.Integer,db.ForeignKey("city.id")); active=db.Column(db.Boolean,default=True)
 class State(db.Model):
     id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(80),unique=True,nullable=False); active=db.Column(db.Boolean,default=True)
 class City(db.Model):
@@ -55,7 +55,7 @@ class Transporter(db.Model):
 class Product(db.Model):
     id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(150),nullable=False)
     code=db.Column(db.String(40),unique=True); price=db.Column(db.Float,default=0); cost=db.Column(db.Float,default=0)
-    stock=db.Column(db.Integer,default=0); active=db.Column(db.Boolean,default=True)
+    stock=db.Column(db.Integer,default=0); category_id=db.Column(db.Integer,db.ForeignKey("category.id")); active=db.Column(db.Boolean,default=True)
 class Sale(db.Model):
     id=db.Column(db.Integer,primary_key=True); customer_id=db.Column(db.Integer,db.ForeignKey("customer.id"),nullable=False)
     user_id=db.Column(db.Integer,db.ForeignKey("user.id"),nullable=False); total=db.Column(db.Float,nullable=False)
@@ -280,7 +280,9 @@ def products():
 def product_add():
     d=request.get_json(silent=True) or {};name=(d.get("name") or "").strip()
     if not name or float(d.get("price",0))<0 or float(d.get("cost",0))<0 or int(d.get("stock",0))<0:return jsonify(error="Dados inválidos"),400
-    p=Product(name=name,code=d.get("code"),price=float(d.get("price",0)),cost=float(d.get("cost",0)),stock=int(d.get("stock",0)))
+    category_id=int(d.get("category_id",0)) or None
+    if category_id and not Category.query.get(category_id):return jsonify(error="Categoria inválida"),400
+    p=Product(name=name,code=d.get("code"),price=float(d.get("price",0)),cost=float(d.get("cost",0)),stock=int(d.get("stock",0)),category_id=category_id)
     db.session.add(p);db.session.commit();return jsonify(id=p.id),201
 
 @app.post("/api/sales")
@@ -354,7 +356,9 @@ def customer_delete(id):
 def customer_add():
     d=request.get_json(silent=True) or {};name=(d.get("name") or "").strip()
     if not name:return jsonify(error="Nome obrigatório"),400
-    x=Customer(name=name,document=d.get("document"),phone=d.get("phone"));db.session.add(x);db.session.commit();return jsonify(id=x.id),201
+    city_id=int(d.get("city_id",0)) or None
+    if city_id and not City.query.get(city_id):return jsonify(error="Cidade inválida"),400
+    x=Customer(name=name,document=d.get("document"),phone=d.get("phone"),city_id=city_id);db.session.add(x);db.session.commit();return jsonify(id=x.id),201
 
 @app.get("/api/suppliers")
 @jwt_required()
@@ -372,13 +376,46 @@ def supplier_delete(id):
 def supplier_add():
     d=request.get_json(silent=True) or {};name=(d.get("name") or "").strip()
     if not name:return jsonify(error="Nome obrigatório"),400
-    x=Supplier(name=name,document=d.get("document"),phone=d.get("phone"));db.session.add(x);db.session.commit();return jsonify(id=x.id),201
+    city_id=int(d.get("city_id",0)) or None
+    if city_id and not City.query.get(city_id):return jsonify(error="Cidade inválida"),400
+    x=Supplier(name=name,document=d.get("document"),phone=d.get("phone"),city_id=city_id);db.session.add(x);db.session.commit();return jsonify(id=x.id),201
 
 @app.post("/api/products/<int:id>/delete")
 @jwt_required()
 def product_delete(id):
     x=Product.query.get(id)
     if not x:return jsonify(error="Produto não encontrado"),404
+    x.active=False;db.session.commit();return jsonify(ok=True)
+
+@app.post("/api/states/<int:id>/delete")
+@jwt_required()
+def state_delete(id):
+    x=State.query.get(id)
+    if not x:return jsonify(error="Estado não encontrado"),404
+    x.active=False;db.session.commit();return jsonify(ok=True)
+@app.post("/api/cities/<int:id>/delete")
+@jwt_required()
+def city_delete(id):
+    x=City.query.get(id)
+    if not x:return jsonify(error="Cidade não encontrada"),404
+    x.active=False;db.session.commit();return jsonify(ok=True)
+@app.post("/api/categories/<int:id>/delete")
+@jwt_required()
+def category_delete(id):
+    x=Category.query.get(id)
+    if not x:return jsonify(error="Categoria não encontrada"),404
+    x.active=False;db.session.commit();return jsonify(ok=True)
+@app.post("/api/employees/<int:id>/delete")
+@jwt_required()
+def employee_delete(id):
+    x=Employee.query.get(id)
+    if not x:return jsonify(error="Funcionário não encontrado"),404
+    x.active=False;db.session.commit();return jsonify(ok=True)
+@app.post("/api/transporters/<int:id>/delete")
+@jwt_required()
+def transporter_delete(id):
+    x=Transporter.query.get(id)
+    if not x:return jsonify(error="Transportadora não encontrada"),404
     x.active=False;db.session.commit();return jsonify(ok=True)
 
 @app.get("/api/states")
@@ -452,6 +489,19 @@ def sale_pdf(id):
     from flask import send_file
     return send_file(buf,mimetype="application/pdf",as_attachment=True,download_name=f"venda-{x.id}.pdf")
 
+@app.get("/api/reports/pdf")
+@jwt_required()
+def report_pdf():
+    buf=BytesIO();c=canvas.Canvas(buf,pagesize=A4);c.setFont("Helvetica-Bold",18);c.drawString(50,800,"FOX ERP - RELATORIO GERENCIAL")
+    c.setFont("Helvetica",10);y=760
+    for x in Financial.query.order_by(Financial.created_at.desc()).all():
+        c.drawString(50,y,f"{x.created_at.strftime('%d/%m/%Y')} | {x.kind} | R$ {x.value:.2f} | {x.description}")
+        y-=18
+        if y<60:c.showPage();y=800
+    c.save();buf.seek(0)
+    from flask import send_file
+    return send_file(buf,mimetype="application/pdf",as_attachment=True,download_name="relatorio-fox-erp.pdf")
+
 with app.app_context():
     db.create_all()
     inspector=inspect(db.engine)
@@ -460,6 +510,15 @@ with app.app_context():
         db.session.execute(text('ALTER TABLE "user" ADD COLUMN is_principal_owner BOOLEAN NOT NULL DEFAULT FALSE'))
     if "token_version" not in cols:
         db.session.execute(text('ALTER TABLE "user" ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1'))
+    product_cols={c["name"] for c in inspect(db.engine).get_columns("product")}
+    if "category_id" not in product_cols:
+        db.session.execute(text('ALTER TABLE product ADD COLUMN category_id INTEGER REFERENCES category(id)'))
+    customer_cols={c["name"] for c in inspect(db.engine).get_columns("customer")}
+    if "city_id" not in customer_cols:
+        db.session.execute(text('ALTER TABLE customer ADD COLUMN city_id INTEGER REFERENCES city(id)'))
+    supplier_cols={c["name"] for c in inspect(db.engine).get_columns("supplier")}
+    if "city_id" not in supplier_cols:
+        db.session.execute(text('ALTER TABLE supplier ADD COLUMN city_id INTEGER REFERENCES city(id)'))
     db.session.commit()
     if not User.query.filter_by(role="ADMIN").first():
         admin_password=os.getenv("ADMIN_PASSWORD")
