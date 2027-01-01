@@ -1,0 +1,24 @@
+services:
+  - type: web
+    name: fox-erp-api
+    runtime: python
+    buildCommand: pip install -r webapp/requirements.txt
+    startCommand: gunicorn webapp.app:app
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: fox-erp-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ADMIN_EMAIL
+        value: estevaoalvesleo@gmail.com
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: FRONTEND_URL
+        value: https://htmlleo.github.io/fox-erp-enterprise/
+databases:
+  - name: fox-erp-db
+    plan: free

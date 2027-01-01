@@ -12,10 +12,17 @@
       <div class="logo">FOX <span>ERP</span></div>
       <h1>Enterprise</h1>
       <p>Demo web interativa — dados armazenados apenas neste navegador.</p>
-      <label>Usuário<input id="user" value="admin" autocomplete="username"></label>
-      <label>Senha<input id="password" type="password" value="admin123" autocomplete="current-password"></label>
-      <button id="enter" class="primary">Entrar na demonstração</button>
-      <small>Usuário: admin · Senha: admin123</small>
+      <label>Email<input id="email" type="email" autocomplete="username"></label>
+      <label>Senha<input id="password" type="password" autocomplete="current-password"></label>
+      <button id="enter" class="primary">Entrar</button>
+      <button id="show-register" class="primary" style="background:#64748b;margin-top:8px">Criar meu perfil</button>
+      <small>Seu cadastro será enviado ao administrador para aprovação.</small>
+      <div id="register-box" class="hidden" style="margin-top:18px;text-align:left">
+        <label>Nome<input id="reg-name" autocomplete="name"></label>
+        <label>Email<input id="reg-email" type="email" autocomplete="email"></label>
+        <label>Senha (mínimo 8 caracteres)<input id="reg-password" type="password" autocomplete="new-password"></label>
+        <button id="register" class="primary">Enviar cadastro para aprovação</button>
+      </div>
     </section>
   </main>
 
@@ -36,7 +43,7 @@
       <button id="logout" class="logout">Sair</button>
     </aside>
     <section class="content">
-      <header><div><b id="page-title">Dashboard</b><small>Demo web • dados locais</small></div><span id="today"></span></header>
+      <header><div><b id="page-title">Dashboard</b><small>FOX ERP web • dados centralizados</small></div><span id="today"></span></header>
       <div id="page" class="page"></div>
     </section>
   </div>

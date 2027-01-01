@@ -28,10 +28,11 @@ Usuário inicial: `admin` / `admin123`.
 py -m unittest discover -s tests -v
 ```
 
-## Demo web no GitHub Pages
+## Versão web no GitHub Pages
 
-A demonstração estática está em `docs/` e pode ser publicada em GitHub Pages usando a pasta `/docs`.
-Ela contém interface interativa, dados locais no navegador e não substitui o desktop/SQLite.
+O frontend está em `docs/` e pode ser publicado em GitHub Pages usando a pasta `/docs`.
+A API Flask está em `webapp/` e deve ser publicada no Render com PostgreSQL.
+O frontend usa API centralizada; não usa dados locais do navegador.
 
 ## Estrutura
 - `fox_erp/database.py`: schema, migrations e acesso SQLite

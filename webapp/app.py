@@ -1,0 +1,225 @@
+import os, secrets, hashlib
+from datetime import datetime, timedelta
+from flask import Flask, request, jsonify, redirect
+from flask_cors import CORS
+from flask_sqlalchemy import SQLAlchemy
+from flask_jwt_extended import JWTManager, create_access_token, jwt_required, get_jwt_identity
+from werkzeug.security import generate_password_hash, check_password_hash
+import requests
+
+app=Flask(__name__)
+app.config["SQLALCHEMY_DATABASE_URI"]=os.getenv("DATABASE_URL","sqlite:///fox_erp_web.db").replace("postgres://","postgresql://",1)
+app.config["SQLALCHEMY_TRACK_MODIFICATIONS"]=False
+app.config["JWT_SECRET_KEY"]=os.getenv("JWT_SECRET","change-this-jwt-secret")
+app.config["JWT_ACCESS_TOKEN_EXPIRES"]=timedelta(hours=8)
+db=SQLAlchemy(app); CORS(app,resources={r"/api/*":{"origins":"*"}}); jwt=JWTManager(app)
+ADMIN_EMAIL=os.getenv("ADMIN_EMAIL","estevaoalvesleo@gmail.com")
+RESEND_KEY=os.getenv("RESEND_API_KEY","")
+FROM_EMAIL=os.getenv("FROM_EMAIL","FOX ERP <onboarding@resend.dev>")
+FRONTEND_URL=os.getenv("FRONTEND_URL","https://htmlleo.github.io/fox-erp-enterprise/")
+
+class User(db.Model):
+    id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(120),nullable=False)
+    email=db.Column(db.String(180),unique=True,nullable=False,index=True)
+    password_hash=db.Column(db.String(255),nullable=False); role=db.Column(db.String(20),default="USER")
+    approved=db.Column(db.Boolean,default=False); active=db.Column(db.Boolean,default=True)
+    created_at=db.Column(db.DateTime,default=datetime.utcnow)
+class Customer(db.Model):
+    id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(150),nullable=False)
+    document=db.Column(db.String(30)); phone=db.Column(db.String(30)); active=db.Column(db.Boolean,default=True)
+class Supplier(db.Model):
+    id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(150),nullable=False)
+    document=db.Column(db.String(30)); phone=db.Column(db.String(30)); active=db.Column(db.Boolean,default=True)
+class Product(db.Model):
+    id=db.Column(db.Integer,primary_key=True); name=db.Column(db.String(150),nullable=False)
+    code=db.Column(db.String(40),unique=True); price=db.Column(db.Float,default=0); cost=db.Column(db.Float,default=0)
+    stock=db.Column(db.Integer,default=0); active=db.Column(db.Boolean,default=True)
+class Sale(db.Model):
+    id=db.Column(db.Integer,primary_key=True); customer_id=db.Column(db.Integer,db.ForeignKey("customer.id"),nullable=False)
+    user_id=db.Column(db.Integer,db.ForeignKey("user.id"),nullable=False); total=db.Column(db.Float,nullable=False)
+    created_at=db.Column(db.DateTime,default=datetime.utcnow)
+class SaleItem(db.Model):
+    id=db.Column(db.Integer,primary_key=True); sale_id=db.Column(db.Integer,db.ForeignKey("sale.id"),nullable=False)
+    product_id=db.Column(db.Integer,db.ForeignKey("product.id"),nullable=False); quantity=db.Column(db.Integer,nullable=False)
+    unit_price=db.Column(db.Float,nullable=False)
+class Purchase(db.Model):
+    id=db.Column(db.Integer,primary_key=True); supplier_id=db.Column(db.Integer,db.ForeignKey("supplier.id"),nullable=False)
+    user_id=db.Column(db.Integer,db.ForeignKey("user.id"),nullable=False); total=db.Column(db.Float,nullable=False)
+    created_at=db.Column(db.DateTime,default=datetime.utcnow)
+class PurchaseItem(db.Model):
+    id=db.Column(db.Integer,primary_key=True); purchase_id=db.Column(db.Integer,db.ForeignKey("purchase.id"),nullable=False)
+    product_id=db.Column(db.Integer,db.ForeignKey("product.id"),nullable=False); quantity=db.Column(db.Integer,nullable=False)
+    unit_cost=db.Column(db.Float,nullable=False)
+class Financial(db.Model):
+    id=db.Column(db.Integer,primary_key=True); kind=db.Column(db.String(10),nullable=False)
+    value=db.Column(db.Float,nullable=False); description=db.Column(db.String(255),nullable=False)
+    created_at=db.Column(db.DateTime,default=datetime.utcnow)
+class Account(db.Model):
+    id=db.Column(db.Integer,primary_key=True); kind=db.Column(db.String(10),nullable=False)
+    value=db.Column(db.Float,nullable=False); due=db.Column(db.Date,nullable=False); paid=db.Column(db.Boolean,default=False)
+class ApprovalToken(db.Model):
+    id=db.Column(db.Integer,primary_key=True); user_id=db.Column(db.Integer,db.ForeignKey("user.id"),nullable=False)
+    token=db.Column(db.String(64),unique=True,index=True); action=db.Column(db.String(10)); expires=db.Column(db.DateTime)
+
+def send_email(to,subject,html):
+    if not RESEND_KEY:return False
+    r=requests.post("https://api.resend.com/emails",headers={"Authorization":f"Bearer {RESEND_KEY}","Content-Type":"application/json"},
+      json={"from":FROM_EMAIL,"to":[to],"subject":subject,"html":html},timeout=10)
+    r.raise_for_status();return True
+
+def alert_admin(subject,html):
+    try:send_email(ADMIN_EMAIL,subject,html)
+    except Exception as e:app.logger.error("Email alert failed: %s",e)
+
+def admin_required(fn):
+    @jwt_required()
+    def wrapped(*a,**k):
+        u=User.query.get(int(get_jwt_identity()))
+        if not u or u.role!="ADMIN":return jsonify(error="Acesso negado"),403
+        return fn(*a,**k)
+    wrapped.__name__=fn.__name__;return wrapped
+
+@app.post("/api/auth/register")
+def register():
+    d=request.get_json(silent=True) or {};name=(d.get("name") or "").strip();email=(d.get("email") or "").strip().lower();password=d.get("password") or ""
+    if len(name)<3 or "@" not in email or len(password)<8:return jsonify(error="Nome, email ou senha inválidos"),400
+    if User.query.filter_by(email=email).first():return jsonify(error="Email já cadastrado"),409
+    u=User(name=name,email=email,password_hash=generate_password_hash(password),approved=False)
+    db.session.add(u);db.session.flush()
+    token=secrets.token_urlsafe(32);db.session.add(ApprovalToken(user_id=u.id,token=token,action="APPROVE",expires=datetime.utcnow()+timedelta(days=3)))
+    db.session.commit()
+    approve=f"{request.host_url}api/admin/approve/{token}"; reject=f"{request.host_url}api/admin/reject/{token}"
+    alert_admin("Novo cadastro aguardando aprovação",f"<h2>Novo cadastro FOX ERP</h2><p>{name} ({email}) aguarda aprovação.</p><p><a href='{approve}'>APROVAR</a> · <a href='{reject}'>REJEITAR</a></p>")
+    return jsonify(message="Cadastro enviado. Aguarde aprovação por email."),201
+
+@app.post("/api/auth/login")
+def login():
+    d=request.get_json(silent=True) or {};email=(d.get("email") or "").strip().lower();password=d.get("password") or ""
+    u=User.query.filter_by(email=email).first()
+    if not u or not check_password_hash(u.password_hash,password) or not u.active:
+        alert_admin("Alerta: tentativa de login inválida",f"<p>Uma tentativa inválida ocorreu para <b>{email}</b> em {datetime.utcnow().isoformat()}.</p>")
+        return jsonify(error="Email ou senha inválidos"),401
+    if not u.approved:return jsonify(error="Cadastro aguardando aprovação"),403
+    return jsonify(token=create_access_token(identity=str(u.id)),user={"id":u.id,"name":u.name,"email":u.email,"role":u.role})
+
+@app.get("/api/admin/approve/<token>")
+def approve(token):
+    t=ApprovalToken.query.filter_by(token=token,action="APPROVE").first()
+    if not t or t.expires<datetime.utcnow():return "Link inválido ou expirado",400
+    u=User.query.get(t.user_id);u.approved=True;db.session.delete(t);db.session.commit()
+    try:send_email(u.email,"Cadastro aprovado — FOX ERP","<h2>Cadastro aprovado</h2><p>Você já pode entrar no FOX ERP.</p>")
+    except Exception as e:app.logger.error("Approval email failed: %s",e)
+    return redirect(FRONTEND_URL+"?approved=1")
+
+@app.get("/api/admin/reject/<token>")
+def reject(token):
+    t=ApprovalToken.query.filter_by(token=token,action="APPROVE").first()
+    if not t or t.expires<datetime.utcnow():return "Link inválido ou expirado",400
+    u=User.query.get(t.user_id);db.session.delete(u);db.session.delete(t);db.session.commit()
+    return redirect(FRONTEND_URL+"?rejected=1")
+
+@app.get("/api/dashboard")
+@jwt_required()
+def dashboard():
+    return jsonify(sales=Sale.query.count(),customers=Customer.query.filter_by(active=True).count(),products=Product.query.filter_by(active=True).count(),
+      stock=db.session.query(db.func.coalesce(db.func.sum(Product.stock),0)).filter_by(active=True).scalar(),
+      revenue=db.session.query(db.func.coalesce(db.func.sum(Financial.value),0)).filter_by(kind="RECEITA").scalar(),
+      expense=db.session.query(db.func.coalesce(db.func.sum(Financial.value),0)).filter_by(kind="DESPESA").scalar())
+
+@app.get("/api/products")
+@jwt_required()
+def products():
+    return jsonify([{"id":x.id,"name":x.name,"code":x.code,"price":x.price,"cost":x.cost,"stock":x.stock} for x in Product.query.filter_by(active=True).all()])
+
+@app.post("/api/products")
+@jwt_required()
+def product_add():
+    d=request.get_json(silent=True) or {};name=(d.get("name") or "").strip()
+    if not name or float(d.get("price",0))<0 or float(d.get("cost",0))<0 or int(d.get("stock",0))<0:return jsonify(error="Dados inválidos"),400
+    p=Product(name=name,code=d.get("code"),price=float(d.get("price",0)),cost=float(d.get("cost",0)),stock=int(d.get("stock",0)))
+    db.session.add(p);db.session.commit();return jsonify(id=p.id),201
+
+@app.post("/api/sales")
+@jwt_required()
+def sale():
+    d=request.get_json(silent=True) or {};customer_id=int(d.get("customer_id",0));items=d.get("items") or []
+    if not items:return jsonify(error="Venda sem itens"),400
+    try:
+      total=0
+      for i in items:
+        p=Product.query.get(int(i["product_id"]))
+        if not p or not p.active or int(i["quantity"])<1 or p.stock<int(i["quantity"]):raise ValueError("Estoque insuficiente")
+        total+=p.price*int(i["quantity"])
+      s=Sale(customer_id=customer_id,user_id=int(get_jwt_identity()),total=total);db.session.add(s);db.session.flush()
+      for i in items:
+        p=Product.query.get(int(i["product_id"]));q=int(i["quantity"]);db.session.add(SaleItem(sale_id=s.id,product_id=p.id,quantity=q,unit_price=p.price));p.stock-=q
+      db.session.add(Financial(kind="RECEITA",value=total,description=f"Venda #{s.id}"))
+      db.session.add(Account(kind="RECEBER",value=total,due=datetime.utcnow().date()+timedelta(days=30)))
+      db.session.commit();return jsonify(id=s.id,total=total),201
+    except Exception as e:db.session.rollback();return jsonify(error=str(e)),400
+
+@app.post("/api/purchases")
+@jwt_required()
+def purchase():
+    d=request.get_json(silent=True) or {};supplier_id=int(d.get("supplier_id",0));items=d.get("items") or []
+    if not items:return jsonify(error="Compra sem itens"),400
+    try:
+      total=sum(float(i["unit_cost"])*int(i["quantity"]) for i in items)
+      p=Purchase(supplier_id=supplier_id,user_id=int(get_jwt_identity()),total=total);db.session.add(p);db.session.flush()
+      for i in items:
+        prod=Product.query.get(int(i["product_id"]));q=int(i["quantity"]);cost=float(i["unit_cost"])
+        if not prod or not prod.active or q<1 or cost<0:raise ValueError("Item inválido")
+        db.session.add(PurchaseItem(purchase_id=p.id,product_id=prod.id,quantity=q,unit_cost=cost));prod.stock+=q
+      db.session.add(Financial(kind="DESPESA",value=total,description=f"Compra #{p.id}"))
+      db.session.add(Account(kind="PAGAR",value=total,due=datetime.utcnow().date()+timedelta(days=30)))
+      db.session.commit();return jsonify(id=p.id,total=total),201
+    except Exception as e:db.session.rollback();return jsonify(error=str(e)),400
+
+@app.get("/api/finance")
+@jwt_required()
+def finance():return jsonify([{"id":x.id,"kind":x.kind,"value":x.value,"description":x.description,"date":x.created_at.isoformat()} for x in Financial.query.order_by(Financial.created_at.desc()).all()])
+
+@app.get("/api/accounts")
+@jwt_required()
+def accounts():return jsonify([{"id":x.id,"kind":x.kind,"value":x.value,"due":x.due.isoformat(),"paid":x.paid} for x in Account.query.order_by(Account.due).all()])
+
+@app.post("/api/accounts/<int:id>/pay")
+@jwt_required()
+def account_pay(id):
+    x=Account.query.get(id)
+    if not x:return jsonify(error="Conta não encontrada"),404
+    x.paid=True;db.session.commit();return jsonify(ok=True)
+
+@app.get("/api/customers")
+@jwt_required()
+def customers():return jsonify([{"id":x.id,"name":x.name,"document":x.document,"phone":x.phone} for x in Customer.query.filter_by(active=True).all()])
+
+@app.post("/api/customers")
+@jwt_required()
+def customer_add():
+    d=request.get_json(silent=True) or {};name=(d.get("name") or "").strip()
+    if not name:return jsonify(error="Nome obrigatório"),400
+    x=Customer(name=name,document=d.get("document"),phone=d.get("phone"));db.session.add(x);db.session.commit();return jsonify(id=x.id),201
+
+@app.get("/api/suppliers")
+@jwt_required()
+def suppliers():return jsonify([{"id":x.id,"name":x.name,"document":x.document,"phone":x.phone} for x in Supplier.query.filter_by(active=True).all()])
+
+@app.post("/api/suppliers")
+@jwt_required()
+def supplier_add():
+    d=request.get_json(silent=True) or {};name=(d.get("name") or "").strip()
+    if not name:return jsonify(error="Nome obrigatório"),400
+    x=Supplier(name=name,document=d.get("document"),phone=d.get("phone"));db.session.add(x);db.session.commit();return jsonify(id=x.id),201
+
+with app.app_context():
+    db.create_all()
+    if not User.query.filter_by(role="ADMIN").first():
+        admin_password=os.getenv("ADMIN_PASSWORD")
+        if not admin_password:
+            app.logger.warning("ADMIN_PASSWORD not configured; admin account not created")
+        else:
+            admin=User(name="Administrador",email=ADMIN_EMAIL,password_hash=generate_password_hash(admin_password),role="ADMIN",approved=True)
+            db.session.add(admin);db.session.commit()
+
+if __name__=="__main__":app.run(host="0.0.0.0",port=int(os.getenv("PORT","5000")))

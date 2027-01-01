@@ -1,10 +1,10 @@
-# Demo Web — FOX ERP
+# Web — FOX ERP
 
-Esta pasta contém a demonstração estática publicada pelo GitHub Pages.
+Esta pasta contém o frontend publicado pelo GitHub Pages.
 
-- Login: `admin` / `admin123`
-- Dados persistidos no `localStorage` do navegador
-- Não usa servidor, banco SQLite ou API
+- Cadastro público com aprovação pelo administrador
+- Login por email e senha mascarada
+- API/banco centralizados no Render
+- Alertas por email para cadastro e tentativa inválida
 - Não substitui o aplicativo desktop
-- Pode ser resetada removendo o armazenamento `foxerp-demo` no navegador
 
